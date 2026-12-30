@@ -56,7 +56,12 @@ export function QuestlineList({ onSelect }: QuestlineListProps) {
         ? `${parsed.questlineName} (Imported)`
         : "Imported Questline";
 
-      const result = await importQuestline(token, importName, parsed.nodes);
+      const result = await importQuestline(
+        token,
+        importName,
+        parsed.nodes,
+        Array.isArray(parsed.relations) ? parsed.relations : [],
+      );
       setQuestlines((current) => [
         {
           id: result.questlineId,

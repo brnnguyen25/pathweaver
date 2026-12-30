@@ -6,11 +6,11 @@ export async function exportAsJson(req: Request, res: Response) {
   const { questlineId } = req.params;
   try {
     const nodesResult = await pool.query(
-      "SELECT id, label, node_type, properties FROM nodes WHERE questline_id = $1",
+      "SELECT id, label, kind, node_type, description, properties FROM nodes WHERE questline_id = $1",
       [questlineId],
     );
     const edgesResult = await pool.query(
-      "SELECT from_node_id, to_node_id, condition_type FROM edges WHERE questline_id = $1",
+      "SELECT from_node_id, to_node_id, condition_type, relation FROM edges WHERE questline_id = $1",
       [questlineId],
     );
 
@@ -32,11 +32,11 @@ export async function exportAsXml(req: Request, res: Response) {
   const { questlineId } = req.params;
   try {
     const nodesResult = await pool.query(
-      "SELECT id, label, node_type, properties FROM nodes WHERE questline_id = $1",
+      "SELECT id, label, kind, node_type, description, properties FROM nodes WHERE questline_id = $1",
       [questlineId],
     );
     const edgesResult = await pool.query(
-      "SELECT from_node_id, to_node_id, condition_type FROM edges WHERE questline_id = $1",
+      "SELECT from_node_id, to_node_id, condition_type, relation FROM edges WHERE questline_id = $1",
       [questlineId],
     );
 

@@ -1,37 +1,35 @@
 import { Handle, Position, type NodeProps } from "reactflow";
+import { KIND_META, type NodeData } from "./domain";
 
-const TYPE_MARKS: Record<string, string> = {
-  required: "●",
-  optional: "○",
-  mutually_exclusive: "◆",
-  time_sensitive: "▲",
-};
+export function QuestNode({ data, selected }: NodeProps<NodeData>) {
+  const meta = KIND_META[data.kind] ?? KIND_META.world_trigger;
 
-export function QuestNode({
-  data,
-  selected,
-}: NodeProps<{ label: string; nodeType?: string }>) {
   return (
     <div
       style={{
         background: "var(--node-bg, var(--parchment))",
         color: "var(--charcoal)",
-        border: selected ? "2px solid var(--ember)" : "1px solid #C9BFA6",
+        border: "1px solid #C9BFA6",
+        borderLeft: `5px solid ${meta.accent}`,
         borderRadius: 3,
-        padding: "10px 16px",
+        padding: "8px 14px",
         fontFamily: "var(--font-ui)",
         fontSize: 14,
-        minWidth: 140,
-        textAlign: "center",
-        boxShadow: selected ? "0 0 0 3px rgba(198, 98, 42, 0.2)" : "none",
-        transition:
-          "box-shadow var(--transition-fast), border-color var(--transition-fast)",
+        minWidth: 150,
+        textAlign: "left",
+        boxShadow: selected ? "0 0 0 2px var(--ember)" : "none",
+        transition: "box-shadow var(--transition-fast)",
       }}
     >
-      <span style={{ color: "var(--verdigris)", marginRight: 6, fontSize: 11 }}>
-        {TYPE_MARKS[data.nodeType ?? "required"] ?? "●"}
-      </span>
-      {data.label}
+      <div>
+        <span style={{ color: "#6B6255", marginRight: 6, fontSize: 12 }}>
+          {meta.glyph}
+        </span>
+        {data.label}
+      </div>
+      <div style={{ fontSize: 11, color: "#6B6255", marginTop: 2 }}>
+        {meta.label}
+      </div>
       <Handle
         type="target"
         position={Position.Left}

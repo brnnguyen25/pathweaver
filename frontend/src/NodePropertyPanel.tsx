@@ -1,13 +1,16 @@
-import { useState, useEffect } from "react";
+import { useState } from "react";
+import { KIND_META, type NodeKind } from "./domain";
 
 interface NodePropertyPanelProps {
-  nodeId: string;
+  kind: NodeKind;
   initialLabel: string;
   initialType: string;
+  initialDescription: string;
   initialProperties: Record<string, unknown>;
   onSave: (updates: {
     label: string;
     node_type: string;
+    description: string;
     properties: Record<string, unknown>;
   }) => void;
   onDelete: () => void;
@@ -21,26 +24,34 @@ const NODE_TYPES = [
   "time_sensitive",
 ];
 
+const fieldStyle: React.CSSProperties = {
+  width: "100%",
+  padding: 8,
+  marginTop: 4,
+  border: "1px solid #C9BFA6",
+  borderRadius: 2,
+  background: "#FFFDF8",
+  fontFamily: "var(--font-ui)",
+};
+
 export function NodePropertyPanel({
+  kind,
   initialLabel,
   initialType,
+  initialDescription,
   initialProperties,
   onSave,
   onDelete,
   onClose,
 }: NodePropertyPanelProps) {
+  const meta = KIND_META[kind];
   const [label, setLabel] = useState(initialLabel);
   const [nodeType, setNodeType] = useState(initialType);
+  const [description, setDescription] = useState(initialDescription);
   const [propertiesText, setPropertiesText] = useState(
     JSON.stringify(initialProperties, null, 2),
   );
   const [jsonError, setJsonError] = useState<string | null>(null);
-
-  useEffect(() => {
-    setLabel(initialLabel);
-    setNodeType(initialType);
-    setPropertiesText(JSON.stringify(initialProperties, null, 2));
-  }, [initialLabel, initialType, initialProperties]);
 
   function handleSave() {
     let parsedProperties: Record<string, unknown>;
@@ -51,7 +62,12 @@ export function NodePropertyPanel({
       return;
     }
     setJsonError(null);
-    onSave({ label, node_type: nodeType, properties: parsedProperties });
+    onSave({
+      label,
+      node_type: nodeType,
+      description,
+      properties: parsedProperties,
+    });
   }
 
   return (
@@ -66,9 +82,11 @@ export function NodePropertyPanel({
         color: "var(--charcoal)",
         padding: 20,
         borderRadius: 2,
-        borderLeft: "4px solid var(--ember)",
+        borderLeft: `4px solid ${meta.accent}`,
         boxShadow: "0 0 0 1px rgba(0,0,0,0.15)",
-        width: 280,
+        width: 300,
+        maxHeight: "calc(100vh - 40px)",
+        overflowY: "auto",
         fontFamily: "var(--font-ui)",
       }}
     >
@@ -80,7 +98,7 @@ export function NodePropertyPanel({
         }}
       >
         <strong style={{ fontFamily: "var(--font-display)", fontSize: 18 }}>
-          Edit Quest Node
+          Edit {meta.label.toLowerCase()}
         </strong>
         <button
           onClick={onClose}
@@ -89,6 +107,9 @@ export function NodePropertyPanel({
           ✕
         </button>
       </div>
+      <p style={{ fontSize: 12, color: "#6B6255", margin: "4px 0 0" }}>
+        Kind is fixed once a node is created.
+      </p>
 
       <label style={{ display: "block", marginTop: 14, fontSize: 13 }}>
         Label
@@ -96,54 +117,44 @@ export function NodePropertyPanel({
           type="text"
           value={label}
           onChange={(e) => setLabel(e.target.value)}
-          style={{
-            width: "100%",
-            padding: 8,
-            marginTop: 4,
-            border: "1px solid #C9BFA6",
-            borderRadius: 2,
-            background: "#FFFDF8",
-          }}
+          style={fieldStyle}
         />
       </label>
 
       <label style={{ display: "block", marginTop: 14, fontSize: 13 }}>
-        Type
-        <select
-          value={nodeType}
-          onChange={(e) => setNodeType(e.target.value)}
-          style={{
-            width: "100%",
-            padding: 8,
-            marginTop: 4,
-            border: "1px solid #C9BFA6",
-            borderRadius: 2,
-            background: "#FFFDF8",
-          }}
-        >
-          {NODE_TYPES.map((t) => (
-            <option key={t} value={t}>
-              {t}
-            </option>
-          ))}
-        </select>
+        {meta.descriptionLabel}
+        <textarea
+          value={description}
+          onChange={(e) => setDescription(e.target.value)}
+          rows={4}
+          style={fieldStyle}
+        />
       </label>
+
+      {kind === "world_trigger" && (
+        <label style={{ display: "block", marginTop: 14, fontSize: 13 }}>
+          Behavior
+          <select
+            value={nodeType}
+            onChange={(e) => setNodeType(e.target.value)}
+            style={fieldStyle}
+          >
+            {NODE_TYPES.map((t) => (
+              <option key={t} value={t}>
+                {t}
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
 
       <label style={{ display: "block", marginTop: 14, fontSize: 13 }}>
         Properties (JSON)
         <textarea
           value={propertiesText}
           onChange={(e) => setPropertiesText(e.target.value)}
-          rows={5}
-          style={{
-            width: "100%",
-            padding: 8,
-            marginTop: 4,
-            fontFamily: "monospace",
-            border: "1px solid #C9BFA6",
-            borderRadius: 2,
-            background: "#FFFDF8",
-          }}
+          rows={4}
+          style={{ ...fieldStyle, fontFamily: "monospace" }}
         />
       </label>
       {jsonError && (
@@ -173,7 +184,7 @@ export function NodePropertyPanel({
             borderRadius: 2,
           }}
         >
-          Delete Node
+          Delete
         </button>
       </div>
     </div>

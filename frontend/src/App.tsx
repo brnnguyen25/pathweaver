@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useAuth } from "./AuthContext";
 import { AuthForm } from "./AuthForm";
 import { QuestlineList } from "./QuestlineList";
@@ -11,8 +11,19 @@ import ReactFlow, {
   type Node,
   type Edge,
   type NodeChange,
+  type Connection,
 } from "reactflow";
 import { NodePropertyPanel } from "./NodePropertyPanel";
+import {
+  KIND_META,
+  NODE_KINDS,
+  EDGE_RELATIONS,
+  RELATION_META,
+  toFlowEdge,
+  type EdgeRelation,
+  type NodeData,
+  type NodeKind,
+} from "./domain";
 import {
   fetchNodes,
   fetchEdges,
@@ -22,7 +33,9 @@ import {
   updateNode,
   deleteNode,
   createEdge,
+  deleteEdge,
   type ApiEdge,
+  type ApiNode,
   type ValidationReport,
 } from "./api";
 
@@ -34,6 +47,13 @@ type NodeStatus =
   | "available"
   | "locked"
   | "missing-prerequisites";
+
+const STATUS_COLORS: Record<NodeStatus, string> = {
+  completed: "#888888",
+  available: "#4ade80",
+  locked: "#f87171",
+  "missing-prerequisites": "#fde047",
+};
 
 function computeNodeStatus(
   nodeId: string,
@@ -75,6 +95,24 @@ function computeNodeStatus(
 
   return "missing-prerequisites";
 }
+
+function toFlowNode(n: ApiNode): Node<NodeData> {
+  return {
+    id: n.id,
+    type: "questNode",
+    position: { x: n.position_x, y: n.position_y },
+    // Nodes are deleted through the property panel (which confirms and calls the API),
+    // never by keyboard, so the canvas can never drift out of sync with the database.
+    deletable: false,
+    data: {
+      label: n.label,
+      nodeType: n.node_type,
+      kind: n.kind,
+      description: n.description,
+    },
+  };
+}
+
 const nodeTypes = { questNode: QuestNode };
 
 const railButtonStyle: React.CSSProperties = {
@@ -87,20 +125,37 @@ const railButtonStyle: React.CSSProperties = {
   fontSize: 14,
 };
 
+const railLabelStyle: React.CSSProperties = {
+  display: "flex",
+  flexDirection: "column",
+  gap: 4,
+  fontSize: 13,
+  color: "var(--parchment-dim)",
+};
+
+const railSelectStyle: React.CSSProperties = {
+  background: "var(--ink-raised)",
+  color: "var(--parchment)",
+  border: "1px solid var(--ink-raised)",
+  borderRadius: 2,
+  padding: "7px 8px",
+  fontFamily: "var(--font-ui)",
+  fontSize: 14,
+};
+
 function App() {
-  const [flowNodes, setFlowNodes, onNodesChange] = useNodesState<{
-    label: string;
-  }>([]);
+  const [flowNodes, setFlowNodes, onNodesChange] = useNodesState<NodeData>([]);
   const [flowEdges, setFlowEdges, onEdgesChange] = useEdgesState<
     Record<string, unknown>
   >([]);
+  const [nodeDetails, setNodeDetails] = useState<Record<string, ApiNode>>({});
+  const [rawEdges, setRawEdges] = useState<ApiEdge[]>([]);
   const [playtestMode, setPlaytestMode] = useState(false);
   const [completedNodeIds, setCompletedNodeIds] = useState<Set<string>>(
     new Set(),
   );
   const [validationReport, setValidationReport] =
     useState<ValidationReport | null>(null);
-  const [rawEdges, setRawEdges] = useState<ApiEdge[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [selectedQuestlineId, setSelectedQuestlineId] = useState<string | null>(
     null,
@@ -108,62 +163,80 @@ function App() {
   const { user, token, logout } = useAuth();
   const [hasUnsavedChanges, setHasUnsavedChanges] = useState(false);
   const [saveStatus, setSaveStatus] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
   const [editingNodeId, setEditingNodeId] = useState<string | null>(null);
+  const [newNodeKind, setNewNodeKind] = useState<NodeKind>("world_trigger");
+  const [newEdgeRelation, setNewEdgeRelation] =
+    useState<EdgeRelation>("requires");
+
+  // Playtest, validation, and status logic only understand "requires" edges.
+  const requiresEdges = useMemo(
+    () => rawEdges.filter((e) => e.relation === "requires"),
+    [rawEdges],
+  );
+
+  function showNotice(message: string) {
+    setNotice(message);
+    setTimeout(() => setNotice(null), 4000);
+  }
 
   useEffect(() => {
     if (!token || !selectedQuestlineId) return;
+
+    setCompletedNodeIds(new Set());
+    setValidationReport(null);
+    setHasUnsavedChanges(false);
+    setEditingNodeId(null);
 
     Promise.all([
       fetchNodes(token, selectedQuestlineId),
       fetchEdges(token, selectedQuestlineId),
     ])
       .then(([apiNodes, apiEdges]) => {
-        const positionedNodes: Node[] = apiNodes.map((n) => ({
-          id: n.id,
-          type: "questNode",
-          data: { label: n.label, nodeType: n.node_type },
-          position: { x: n.position_x, y: n.position_y },
-        }));
-
-        const transformedEdges: Edge[] = apiEdges.map((e) => ({
-          id: e.id,
-          source: e.from_node_id,
-          target: e.to_node_id,
-          animated: e.condition_type === "one_of_many",
-        }));
-
-        setFlowNodes(positionedNodes);
-        setFlowEdges(transformedEdges);
+        setFlowNodes(apiNodes.map(toFlowNode));
+        setNodeDetails(Object.fromEntries(apiNodes.map((n) => [n.id, n])));
+        setFlowEdges(apiEdges.map(toFlowEdge));
         setRawEdges(apiEdges);
       })
       .catch((err) => setError(err.message));
   }, [token, selectedQuestlineId]);
 
   useEffect(() => {
-    if (!playtestMode || rawEdges.length === 0) return;
+    if (!playtestMode) {
+      // Leaving Playtest Mode clears the status colors.
+      setFlowNodes((current) =>
+        current.map((n) => (n.style ? { ...n, style: undefined } : n)),
+      );
+      return;
+    }
 
-    setFlowNodes((currentNodes) =>
-      currentNodes.map((node) => {
-        const status = computeNodeStatus(node.id, completedNodeIds, rawEdges);
+    setFlowNodes((current) =>
+      current.map((node) => {
+        // Entities and arcs are not part of the requirement graph, so they get no status.
+        if (node.data.kind === "entity" || node.data.kind === "arc")
+          return node;
 
-        const statusColors: Record<NodeStatus, string> = {
-          completed: "#888888",
-          available: "#4ade80",
-          locked: "#f87171",
-          "missing-prerequisites": "#fde047",
-        };
-
+        const status = computeNodeStatus(
+          node.id,
+          completedNodeIds,
+          requiresEdges,
+        );
         return {
           ...node,
           style: {
             ...node.style,
-            "--node-bg": statusColors[status],
-            border: "1px solid #333",
+            "--node-bg": STATUS_COLORS[status],
           } as React.CSSProperties,
         };
       }),
     );
-  }, [playtestMode, completedNodeIds, rawEdges, setFlowNodes]);
+  }, [
+    playtestMode,
+    completedNodeIds,
+    requiresEdges,
+    flowNodes.length,
+    setFlowNodes,
+  ]);
 
   function handleNodeClick(_event: React.MouseEvent, node: Node) {
     if (playtestMode) {
@@ -183,8 +256,7 @@ function App() {
 
   function handleNodesChange(changes: NodeChange[]) {
     onNodesChange(changes);
-    const hasPositionChange = changes.some((c) => c.type === "position");
-    if (hasPositionChange) {
+    if (changes.some((c) => c.type === "position")) {
       setHasUnsavedChanges(true);
     }
   }
@@ -203,7 +275,7 @@ function App() {
       setHasUnsavedChanges(false);
       setSaveStatus("Saved!");
       setTimeout(() => setSaveStatus(null), 2000);
-    } catch (err) {
+    } catch {
       setSaveStatus("Failed to save");
     }
   }
@@ -211,31 +283,23 @@ function App() {
   async function handleAddNode() {
     if (!token || !selectedQuestlineId) return;
     try {
-      const newNode = await createNode(
+      const offset = (flowNodes.length % 6) * 30;
+      const created = await createNode(
         token,
         selectedQuestlineId,
-        "New Node",
-        300,
-        300,
+        `New ${KIND_META[newNodeKind].label.toLowerCase()}`,
+        300 + offset,
+        300 + offset,
+        newNodeKind,
       );
-      setFlowNodes((current) => [
-        ...current,
-        {
-          id: newNode.id,
-          type: "questNode",
-          data: { label: newNode.label, nodeType: newNode.node_type },
-          position: { x: newNode.position_x, y: newNode.position_y },
-        },
-      ]);
+      setFlowNodes((current) => [...current, toFlowNode(created)]);
+      setNodeDetails((current) => ({ ...current, [created.id]: created }));
     } catch (err) {
-      console.error(err);
+      showNotice(err instanceof Error ? err.message : "Failed to add node");
     }
   }
 
-  async function handleConnect(connection: {
-    source: string | null;
-    target: string | null;
-  }) {
+  async function handleConnect(connection: Connection) {
     if (
       !token ||
       !selectedQuestlineId ||
@@ -245,42 +309,75 @@ function App() {
       return;
 
     try {
-      const newEdge = await createEdge(
+      const created = await createEdge(
         token,
         selectedQuestlineId,
         connection.source,
         connection.target,
         "hard_requirement",
+        newEdgeRelation,
       );
-      setFlowEdges((current) => [
-        ...current,
-        {
-          id: newEdge.id,
-          source: newEdge.from_node_id,
-          target: newEdge.to_node_id,
-        },
-      ]);
-      setRawEdges((current) => [...current, newEdge]);
+      setFlowEdges((current) => [...current, toFlowEdge(created)]);
+      setRawEdges((current) => [...current, created]);
     } catch (err) {
-      console.error(err);
+      // The server enforces the relation rules and explains what was wrong.
+      showNotice(
+        err instanceof Error ? err.message : "Failed to create connection",
+      );
     }
   }
+
+  async function handleEdgesDelete(deleted: Edge[]) {
+    if (!token || !selectedQuestlineId) return;
+
+    const ids = new Set(deleted.map((e) => e.id));
+    setRawEdges((current) => current.filter((e) => !ids.has(e.id)));
+
+    for (const edge of deleted) {
+      try {
+        await deleteEdge(token, selectedQuestlineId, edge.id);
+      } catch (err) {
+        console.error(err);
+        showNotice(
+          "Could not delete a connection on the server. Refresh to resync.",
+        );
+      }
+    }
+  }
+
   async function handleSaveNode(updates: {
     label: string;
     node_type: string;
+    description: string;
     properties: Record<string, unknown>;
   }) {
     if (!token || !selectedQuestlineId || !editingNodeId) return;
     try {
-      await updateNode(token, selectedQuestlineId, editingNodeId, updates);
+      const saved = await updateNode(
+        token,
+        selectedQuestlineId,
+        editingNodeId,
+        updates,
+      );
+      setNodeDetails((current) => ({ ...current, [saved.id]: saved }));
       setFlowNodes((current) =>
         current.map((n) =>
-          n.id === editingNodeId ? { ...n, data: { label: updates.label } } : n,
+          n.id === saved.id
+            ? {
+                ...n,
+                data: {
+                  ...n.data,
+                  label: saved.label,
+                  nodeType: saved.node_type,
+                  description: saved.description,
+                },
+              }
+            : n,
         ),
       );
       setEditingNodeId(null);
     } catch (err) {
-      console.error(err);
+      showNotice(err instanceof Error ? err.message : "Failed to save node");
     }
   }
 
@@ -288,19 +385,27 @@ function App() {
     if (!token || !selectedQuestlineId || !editingNodeId) return;
     if (!confirm("Delete this node? Connected edges will also be removed."))
       return;
+
+    const id = editingNodeId;
     try {
-      await deleteNode(token, selectedQuestlineId, editingNodeId);
-      setFlowNodes((current) => current.filter((n) => n.id !== editingNodeId));
+      await deleteNode(token, selectedQuestlineId, id);
+      setFlowNodes((current) => current.filter((n) => n.id !== id));
       setFlowEdges((current) =>
-        current.filter(
-          (e) => e.source !== editingNodeId && e.target !== editingNodeId,
-        ),
+        current.filter((e) => e.source !== id && e.target !== id),
       );
+      setRawEdges((current) =>
+        current.filter((e) => e.from_node_id !== id && e.to_node_id !== id),
+      );
+      setNodeDetails((current) => {
+        const { [id]: _removed, ...rest } = current;
+        return rest;
+      });
       setEditingNodeId(null);
     } catch (err) {
-      console.error(err);
+      showNotice(err instanceof Error ? err.message : "Failed to delete node");
     }
   }
+
   async function handleRunValidation() {
     if (!token || !selectedQuestlineId) return;
     try {
@@ -323,11 +428,13 @@ function App() {
     return <div>Error loading graph: {error}</div>;
   }
 
+  const editingNode = editingNodeId ? nodeDetails[editingNodeId] : undefined;
+
   return (
     <div style={{ display: "flex", height: "100vh", width: "100vw" }}>
       <aside
         style={{
-          width: 220,
+          width: 240,
           background: "var(--ink)",
           color: "var(--parchment)",
           padding: "20px 16px",
@@ -370,11 +477,80 @@ function App() {
 
         <hr style={{ borderColor: "var(--ink-raised)", width: "100%" }} />
 
+        <label style={railLabelStyle}>
+          New node kind
+          <select
+            value={newNodeKind}
+            onChange={(e) => setNewNodeKind(e.target.value as NodeKind)}
+            style={railSelectStyle}
+          >
+            {NODE_KINDS.map((k) => (
+              <option key={k} value={k}>
+                {KIND_META[k].label}
+              </option>
+            ))}
+          </select>
+        </label>
         <button style={railButtonStyle} onClick={handleAddNode}>
-          + Add Node
+          + Add node
         </button>
+
+        <label style={railLabelStyle}>
+          New connection type
+          <select
+            value={newEdgeRelation}
+            onChange={(e) => setNewEdgeRelation(e.target.value as EdgeRelation)}
+            style={railSelectStyle}
+          >
+            {EDGE_RELATIONS.map((r) => (
+              <option key={r} value={r}>
+                {RELATION_META[r].name}
+              </option>
+            ))}
+          </select>
+        </label>
+        <span style={{ fontSize: 12, color: "var(--parchment-dim)" }}>
+          Drag from one node's handle to another. Select a connection and press
+          Delete to remove it.
+        </span>
+        {notice && (
+          <span style={{ fontSize: 12, color: "#E58A80" }}>{notice}</span>
+        )}
+
+        <div
+          style={{
+            display: "flex",
+            flexDirection: "column",
+            gap: 4,
+            marginTop: 4,
+          }}
+        >
+          {EDGE_RELATIONS.map((r) => (
+            <div
+              key={r}
+              style={{
+                display: "flex",
+                alignItems: "center",
+                gap: 8,
+                fontSize: 12,
+                color: "var(--parchment-dim)",
+              }}
+            >
+              <span
+                style={{
+                  width: 22,
+                  borderTop: `2px ${RELATION_META[r].lineStyle} ${RELATION_META[r].stroke}`,
+                }}
+              />
+              {RELATION_META[r].name}
+            </div>
+          ))}
+        </div>
+
+        <hr style={{ borderColor: "var(--ink-raised)", width: "100%" }} />
+
         <button style={railButtonStyle} onClick={handleRunValidation}>
-          Run Validation
+          Run validation
         </button>
         <button
           style={{
@@ -446,23 +622,23 @@ function App() {
             style={railButtonStyle}
             onClick={() => setSelectedQuestlineId(null)}
           >
-            Back to Campaigns
+            Back to campaigns
           </button>
           <button style={railButtonStyle} onClick={logout}>
-            Log Out
+            Log out
           </button>
         </div>
       </aside>
 
       <div style={{ flex: 1, position: "relative" }}>
-        {editingNodeId && (
+        {editingNode && (
           <NodePropertyPanel
-            nodeId={editingNodeId}
-            initialLabel={
-              flowNodes.find((n) => n.id === editingNodeId)?.data.label ?? ""
-            }
-            initialType="required"
-            initialProperties={{}}
+            key={editingNode.id}
+            kind={editingNode.kind}
+            initialLabel={editingNode.label}
+            initialType={editingNode.node_type}
+            initialDescription={editingNode.description}
+            initialProperties={editingNode.properties}
             onSave={handleSaveNode}
             onDelete={handleDeleteNode}
             onClose={() => setEditingNodeId(null)}
@@ -476,6 +652,7 @@ function App() {
           onEdgesChange={onEdgesChange}
           onNodeClick={handleNodeClick}
           onConnect={handleConnect}
+          onEdgesDelete={handleEdgesDelete}
           fitView
         >
           <Background color="var(--ink-raised)" gap={24} />

@@ -1,10 +1,14 @@
+import type { NodeKind, EdgeRelation } from "./domain";
+
 const API_BASE_URL =
   import.meta.env.VITE_API_BASE_URL || "http://localhost:3001/api";
 
 export interface ApiNode {
   id: string;
   label: string;
+  kind: NodeKind;
   node_type: string;
+  description: string;
   properties: Record<string, unknown>;
   position_x: number;
   position_y: number;
@@ -17,6 +21,7 @@ export interface ApiEdge {
   from_node_id: string;
   to_node_id: string;
   condition_type: string;
+  relation: EdgeRelation;
 }
 export interface AuthUser {
   id: string;
@@ -36,6 +41,18 @@ export interface Questline {
 
 function authHeaders(token: string) {
   return { Authorization: `Bearer ${token}` };
+}
+
+async function readError(
+  response: Response,
+  fallback: string,
+): Promise<string> {
+  try {
+    const data = await response.json();
+    return data.error || fallback;
+  } catch {
+    return fallback;
+  }
 }
 
 export async function fetchQuestlines(token: string): Promise<Questline[]> {
@@ -172,6 +189,7 @@ export async function createNode(
   label: string,
   positionX: number,
   positionY: number,
+  kind: NodeKind = "world_trigger",
 ): Promise<ApiNode> {
   const response = await fetch(
     `${API_BASE_URL}/questlines/${questlineId}/nodes`,
@@ -182,10 +200,12 @@ export async function createNode(
         label,
         position_x: positionX,
         position_y: positionY,
+        kind,
       }),
     },
   );
-  if (!response.ok) throw new Error("Failed to create node");
+  if (!response.ok)
+    throw new Error(await readError(response, "Failed to create node"));
   return response.json();
 }
 
@@ -196,6 +216,7 @@ export async function updateNode(
   updates: {
     label?: string;
     node_type?: string;
+    description?: string;
     properties?: Record<string, unknown>;
   },
 ): Promise<ApiNode> {
@@ -207,7 +228,8 @@ export async function updateNode(
       body: JSON.stringify(updates),
     },
   );
-  if (!response.ok) throw new Error("Failed to update node");
+  if (!response.ok)
+    throw new Error(await readError(response, "Failed to update node"));
   return response.json();
 }
 
@@ -232,6 +254,7 @@ export async function createEdge(
   fromNodeId: string,
   toNodeId: string,
   conditionType: string,
+  relation: EdgeRelation = "requires",
 ): Promise<ApiEdge> {
   const response = await fetch(
     `${API_BASE_URL}/questlines/${questlineId}/edges`,
@@ -242,10 +265,12 @@ export async function createEdge(
         from_node_id: fromNodeId,
         to_node_id: toNodeId,
         condition_type: conditionType,
+        relation,
       }),
     },
   );
-  if (!response.ok) throw new Error("Failed to create edge");
+  if (!response.ok)
+    throw new Error(await readError(response, "Failed to create edge"));
   return response.json();
 }
 
@@ -267,6 +292,7 @@ export async function importQuestline(
   token: string,
   name: string,
   nodes: unknown[],
+  relations: unknown[] = [],
 ): Promise<{
   questlineId: string;
   nodesImported: number;
@@ -275,7 +301,7 @@ export async function importQuestline(
   const response = await fetch(`${API_BASE_URL}/questlines/import`, {
     method: "POST",
     headers: { ...authHeaders(token), "Content-Type": "application/json" },
-    body: JSON.stringify({ name, nodes }),
+    body: JSON.stringify({ name, nodes, relations }),
   });
   const data = await response.json();
   if (!response.ok) throw new Error(data.error || "Import failed");

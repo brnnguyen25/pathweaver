@@ -1,5 +1,6 @@
 import { Request, Response } from "express";
 import { pool } from "../db";
+import { isNodeKind } from "../graph/domain";
 
 export async function getAllNodes(req: Request, res: Response) {
   const { questlineId } = req.params;
@@ -89,19 +90,37 @@ export async function saveNodePositions(req: Request, res: Response) {
 }
 export async function createNode(req: Request, res: Response) {
   const { questlineId } = req.params;
-  const { label, node_type, properties, position_x, position_y } = req.body;
+  const {
+    label,
+    node_type,
+    properties,
+    position_x,
+    position_y,
+    kind,
+    description,
+  } = req.body;
 
   if (!label || typeof label !== "string" || label.trim().length === 0) {
     return res.status(400).json({ error: "A node label is required" });
   }
 
-  const validTypes = ["required", "optional", "mutually_exclusive", "time_sensitive"];
+  const nodeKind = kind === undefined ? "world_trigger" : kind;
+  if (!isNodeKind(nodeKind)) {
+    return res.status(400).json({ error: `Unknown node kind: ${kind}` });
+  }
+
+  const validTypes = [
+    "required",
+    "optional",
+    "mutually_exclusive",
+    "time_sensitive",
+  ];
   const type = validTypes.includes(node_type) ? node_type : "required";
 
   try {
     const result = await pool.query(
-      `INSERT INTO nodes (label, node_type, properties, position_x, position_y, questline_id)
-       VALUES ($1, $2, $3, $4, $5, $6)
+      `INSERT INTO nodes (label, node_type, properties, position_x, position_y, questline_id, kind, description)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
        RETURNING *`,
       [
         label.trim(),
@@ -110,7 +129,9 @@ export async function createNode(req: Request, res: Response) {
         position_x ?? 0,
         position_y ?? 0,
         questlineId,
-      ]
+        nodeKind,
+        typeof description === "string" ? description : "",
+      ],
     );
     res.status(201).json(result.rows[0]);
   } catch (err) {
@@ -121,7 +142,8 @@ export async function createNode(req: Request, res: Response) {
 
 export async function updateNode(req: Request, res: Response) {
   const { questlineId, id } = req.params;
-  const { label, node_type, properties } = req.body;
+  // Note: "kind" is deliberately not updatable. See section 18.2.
+  const { label, node_type, properties, description } = req.body;
 
   try {
     const result = await pool.query(
@@ -129,10 +151,18 @@ export async function updateNode(req: Request, res: Response) {
        SET label = COALESCE($1, label),
            node_type = COALESCE($2, node_type),
            properties = COALESCE($3, properties),
+           description = COALESCE($4, description),
            updated_at = now()
-       WHERE id = $4 AND questline_id = $5
+       WHERE id = $5 AND questline_id = $6
        RETURNING *`,
-      [label ?? null, node_type ?? null, properties ?? null, id, questlineId]
+      [
+        label ?? null,
+        node_type ?? null,
+        properties ?? null,
+        description ?? null,
+        id,
+        questlineId,
+      ],
     );
 
     if (result.rows.length === 0) {
@@ -152,7 +182,7 @@ export async function deleteNode(req: Request, res: Response) {
   try {
     const result = await pool.query(
       "DELETE FROM nodes WHERE id = $1 AND questline_id = $2 RETURNING id",
-      [id, questlineId]
+      [id, questlineId],
     );
 
     if (result.rows.length === 0) {

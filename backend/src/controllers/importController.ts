@@ -11,7 +11,7 @@ export async function importQuestline(
   req: AuthenticatedRequest,
   res: Response,
 ) {
-  const { name, nodes } = req.body;
+  const { name, nodes, relations } = req.body;
 
   if (!name || typeof name !== "string" || name.trim().length === 0) {
     return res.status(400).json({ error: "A questline name is required" });
@@ -26,7 +26,10 @@ export async function importQuestline(
   }
 
   const resolvedNodes = resolveNodesForInsert(nodes);
-  const resolvedEdges = resolveEdgesForInsert(nodes);
+  const resolvedEdges = resolveEdgesForInsert(
+    nodes,
+    Array.isArray(relations) ? relations : [],
+  );
 
   const client = await pool.connect();
 
@@ -39,14 +42,13 @@ export async function importQuestline(
     );
     const questlineId = questlineResult.rows[0].id;
 
-    // Insert every node, tracking old ID -> new ID as we go.
     const idMap = new Map<string, string>();
 
     for (let i = 0; i < resolvedNodes.length; i++) {
       const node = resolvedNodes[i];
       const result = await client.query(
-        `INSERT INTO nodes (label, node_type, properties, position_x, position_y, questline_id)
-         VALUES ($1, $2, $3, $4, $5, $6)
+        `INSERT INTO nodes (label, node_type, properties, position_x, position_y, questline_id, kind, description)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
          RETURNING id`,
         [
           node.label,
@@ -55,21 +57,22 @@ export async function importQuestline(
           (i % 5) * 220,
           Math.floor(i / 5) * 150,
           questlineId,
+          node.kind,
+          node.description,
         ],
       );
       idMap.set(node.originalId, result.rows[0].id);
     }
 
-    // Now insert edges, translating old IDs to new ones via the map.
     for (const edge of resolvedEdges) {
       const newFromId = idMap.get(edge.fromOriginalId);
       const newToId = idMap.get(edge.toOriginalId);
       if (!newFromId || !newToId) continue;
 
       await client.query(
-        `INSERT INTO edges (from_node_id, to_node_id, condition_type, questline_id)
-         VALUES ($1, $2, $3, $4)`,
-        [newFromId, newToId, edge.condition_type, questlineId],
+        `INSERT INTO edges (from_node_id, to_node_id, condition_type, questline_id, relation)
+         VALUES ($1, $2, $3, $4, $5)`,
+        [newFromId, newToId, edge.condition_type, questlineId, edge.relation],
       );
     }
 
