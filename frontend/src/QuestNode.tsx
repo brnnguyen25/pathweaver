@@ -1,5 +1,5 @@
 import { Handle, Position, type NodeProps } from "reactflow";
-import { KIND_META, type NodeData } from "./domain";
+import { FLAG_COLORS, KIND_META, type NodeData } from "./domain";
 
 export function QuestNode({ data, selected }: NodeProps<NodeData>) {
   const meta = KIND_META[data.kind] ?? KIND_META.world_trigger;
@@ -17,7 +17,11 @@ export function QuestNode({ data, selected }: NodeProps<NodeData>) {
         fontSize: 14,
         minWidth: 150,
         textAlign: "left",
-        boxShadow: selected ? "0 0 0 2px var(--ember)" : "none",
+        boxShadow: selected
+          ? "0 0 0 2px var(--ember)"
+          : data.flag
+            ? `0 0 0 3px ${FLAG_COLORS[data.flag]}`
+            : "none",
         transition: "box-shadow var(--transition-fast)",
       }}
     >

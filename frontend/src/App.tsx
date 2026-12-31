@@ -34,9 +34,11 @@ import {
   deleteNode,
   createEdge,
   deleteEdge,
+  fetchAnalysis,
   type ApiEdge,
   type ApiNode,
   type ValidationReport,
+  type Diagnostic,
 } from "./api";
 
 const API_ROOT =
@@ -53,6 +55,12 @@ const STATUS_COLORS: Record<NodeStatus, string> = {
   available: "#4ade80",
   locked: "#f87171",
   "missing-prerequisites": "#fde047",
+};
+
+const FLAG_COLORS: Record<Diagnostic["severity"], string> = {
+  error: "#f87171",
+  warning: "#fde047",
+  info: "#60a5fa",
 };
 
 function computeNodeStatus(
@@ -160,6 +168,8 @@ function App() {
   const [selectedQuestlineId, setSelectedQuestlineId] = useState<string | null>(
     null,
   );
+  const [diagnostics, setDiagnostics] = useState<Diagnostic[] | null>(null);
+  const [activeDiagnostic, setActiveDiagnostic] = useState<number | null>(null);
   const { user, token, logout } = useAuth();
   const [hasUnsavedChanges, setHasUnsavedChanges] = useState(false);
   const [saveStatus, setSaveStatus] = useState<string | null>(null);
@@ -185,6 +195,8 @@ function App() {
 
     setCompletedNodeIds(new Set());
     setValidationReport(null);
+    setDiagnostics(null);
+    setActiveDiagnostic(null);
     setHasUnsavedChanges(false);
     setEditingNodeId(null);
 
@@ -406,6 +418,49 @@ function App() {
     }
   }
 
+  function applyFlags(flags: Map<string, Diagnostic["severity"]>) {
+    setFlowNodes((current) =>
+      current.map((n) => ({
+        ...n,
+        data: { ...n.data, flag: flags.get(n.id) },
+      })),
+    );
+  }
+
+  async function handleAnalyze() {
+    if (!token || !selectedQuestlineId) return;
+    try {
+      const report = await fetchAnalysis(token, selectedQuestlineId);
+      setDiagnostics(report.diagnostics);
+      setActiveDiagnostic(null);
+      // Flag every node involved in any finding, at its worst severity.
+      const worst = new Map<string, Diagnostic["severity"]>();
+      const rank = { error: 0, warning: 1, info: 2 } as const;
+      for (const d of report.diagnostics) {
+        for (const id of d.nodeIds) {
+          const prev = worst.get(id);
+          if (!prev || rank[d.severity] < rank[prev]) worst.set(id, d.severity);
+        }
+      }
+      applyFlags(worst);
+    } catch (err) {
+      showNotice(err instanceof Error ? err.message : "Analysis failed");
+    }
+  }
+
+  function handleSelectDiagnostic(index: number) {
+    if (!diagnostics) return;
+    setActiveDiagnostic(index);
+    const d = diagnostics[index];
+    applyFlags(new Map(d.nodeIds.map((id) => [id, d.severity])));
+  }
+
+  function handleClearFlags() {
+    setDiagnostics(null);
+    setActiveDiagnostic(null);
+    applyFlags(new Map());
+  }
+
   async function handleRunValidation() {
     if (!token || !selectedQuestlineId) return;
     try {
@@ -552,6 +607,9 @@ function App() {
         <button style={railButtonStyle} onClick={handleRunValidation}>
           Run validation
         </button>
+        <button style={railButtonStyle} onClick={handleAnalyze}>
+          Analyze story
+        </button>
         <button
           style={{
             ...railButtonStyle,
@@ -602,6 +660,61 @@ function App() {
             gap: 8,
           }}
         >
+          {diagnostics && (
+            <div style={{ fontSize: 12, color: "var(--parchment-dim)" }}>
+              <strong
+                style={{
+                  color:
+                    diagnostics.length === 0
+                      ? "var(--verdigris)"
+                      : "var(--parchment)",
+                }}
+              >
+                {diagnostics.length === 0
+                  ? "No findings"
+                  : `${diagnostics.length} finding(s)`}
+              </strong>
+              <div
+                style={{
+                  display: "flex",
+                  flexDirection: "column",
+                  gap: 4,
+                  marginTop: 6,
+                  maxHeight: 220,
+                  overflowY: "auto",
+                }}
+              >
+                {diagnostics.map((d, i) => (
+                  <button
+                    key={`${d.code}-${i}`}
+                    onClick={() => handleSelectDiagnostic(i)}
+                    style={{
+                      textAlign: "left",
+                      background:
+                        i === activeDiagnostic
+                          ? "var(--ink-raised)"
+                          : "transparent",
+                      color: "var(--parchment)",
+                      border: "none",
+                      borderLeft: `3px solid ${FLAG_COLORS[d.severity]}`,
+                      padding: "4px 8px",
+                      fontSize: 12,
+                      cursor: "pointer",
+                    }}
+                  >
+                    {d.message}
+                  </button>
+                ))}
+              </div>
+              <button
+                style={{ ...railButtonStyle, marginTop: 6 }}
+                onClick={handleClearFlags}
+              >
+                Clear highlights
+              </button>
+            </div>
+          )}
+
           {validationReport && (
             <div style={{ fontSize: 13, color: "var(--parchment-dim)" }}>
               <strong

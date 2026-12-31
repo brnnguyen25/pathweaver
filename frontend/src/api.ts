@@ -307,3 +307,28 @@ export async function importQuestline(
   if (!response.ok) throw new Error(data.error || "Import failed");
   return data;
 }
+export interface Diagnostic {
+  code: string;
+  severity: "error" | "warning" | "info";
+  message: string;
+  nodeIds: string[];
+}
+
+export interface AnalysisReport {
+  diagnostics: Diagnostic[];
+  summary: { errors: number; warnings: number; infos: number };
+}
+
+export async function fetchAnalysis(
+  token: string,
+  questlineId: string,
+): Promise<AnalysisReport> {
+  const response = await fetch(
+    `${API_BASE_URL}/questlines/${questlineId}/analyze`,
+    {
+      headers: authHeaders(token),
+    },
+  );
+  if (!response.ok) throw new Error("Failed to analyze questline");
+  return response.json();
+}

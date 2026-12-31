@@ -6,6 +6,7 @@ import validationRoutes from "./routes/validationRoutes";
 import exportRoutes from "./routes/exportRoutes";
 import authRoutes from "./routes/authRoutes";
 import questlinesRoutes from "./routes/questlinesRoutes";
+import analysisRoutes from "./routes/analysisRoutes";
 
 const app = express();
 app.use(cors());
@@ -23,7 +24,7 @@ app.use("/api/questlines/:questlineId/edges", edgesRoutes);
 app.use("/api/questlines/:questlineId/validate", validationRoutes);
 app.use("/api/questlines/:questlineId/export", exportRoutes);
 app.use("/api/questlines", questlinesRoutes);
-
+app.use("/api/questlines/:questlineId/analyze", analysisRoutes);
 app.listen(PORT, () => {
   console.log(`Pathweaver backend running on http://localhost:${PORT}`);
 });

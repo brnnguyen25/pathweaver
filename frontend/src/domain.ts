@@ -1,5 +1,6 @@
 import { MarkerType, type Edge } from "reactflow";
 import type { ApiEdge } from "./api";
+export type DiagnosticSeverity = "error" | "warning" | "info";
 
 // Keep these lists in sync with backend/src/graph/domain.ts.
 // The backend is the authority; it rejects anything not in its own rules.
@@ -26,6 +27,7 @@ export interface NodeData {
   nodeType: string;
   kind: NodeKind;
   description: string;
+  flag?: DiagnosticSeverity;
 }
 
 export const KIND_META: Record<
@@ -118,3 +120,8 @@ export function toFlowEdge(e: ApiEdge): Edge {
     labelBgStyle: { fill: "#14121A" },
   };
 }
+export const FLAG_COLORS: Record<DiagnosticSeverity, string> = {
+  error: "#D9695F",
+  warning: "#E0A93B",
+  info: "#6FA896",
+};
