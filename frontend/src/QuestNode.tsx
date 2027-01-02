@@ -7,6 +7,7 @@ export function QuestNode({ data, selected }: NodeProps<NodeData>) {
   return (
     <div
       style={{
+        position: "relative",
         background: "var(--node-bg, var(--parchment))",
         color: "var(--charcoal)",
         border: "1px solid #C9BFA6",
@@ -25,6 +26,26 @@ export function QuestNode({ data, selected }: NodeProps<NodeData>) {
         transition: "box-shadow var(--transition-fast)",
       }}
     >
+      {data.step !== undefined && (
+        <div
+          style={{
+            position: "absolute",
+            top: -10,
+            right: -10,
+            width: 22,
+            height: 22,
+            borderRadius: "50%",
+            background: "var(--ember)",
+            color: "var(--parchment)",
+            fontSize: 12,
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "center",
+          }}
+        >
+          {data.step}
+        </div>
+      )}
       <div>
         <span style={{ color: "#6B6255", marginRight: 6, fontSize: 12 }}>
           {meta.glyph}

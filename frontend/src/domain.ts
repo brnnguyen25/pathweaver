@@ -28,6 +28,7 @@ export interface NodeData {
   kind: NodeKind;
   description: string;
   flag?: DiagnosticSeverity;
+  step?: number;
 }
 
 export const KIND_META: Record<

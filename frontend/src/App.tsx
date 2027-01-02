@@ -35,10 +35,12 @@ import {
   createEdge,
   deleteEdge,
   fetchAnalysis,
+  fetchDeadlocks,
   type ApiEdge,
   type ApiNode,
   type ValidationReport,
   type Diagnostic,
+  type DeadlockReport,
 } from "./api";
 
 const API_ROOT =
@@ -170,6 +172,10 @@ function App() {
   );
   const [diagnostics, setDiagnostics] = useState<Diagnostic[] | null>(null);
   const [activeDiagnostic, setActiveDiagnostic] = useState<number | null>(null);
+  const [deadlockReport, setDeadlockReport] = useState<DeadlockReport | null>(
+    null,
+  );
+  const [activeDeadlock, setActiveDeadlock] = useState<number | null>(null);
   const { user, token, logout } = useAuth();
   const [hasUnsavedChanges, setHasUnsavedChanges] = useState(false);
   const [saveStatus, setSaveStatus] = useState<string | null>(null);
@@ -197,6 +203,8 @@ function App() {
     setValidationReport(null);
     setDiagnostics(null);
     setActiveDiagnostic(null);
+    setDeadlockReport(null);
+    setActiveDeadlock(null);
     setHasUnsavedChanges(false);
     setEditingNodeId(null);
 
@@ -418,11 +426,14 @@ function App() {
     }
   }
 
-  function applyFlags(flags: Map<string, Diagnostic["severity"]>) {
+  function applyFlags(
+    flags: Map<string, Diagnostic["severity"]>,
+    steps: Map<string, number> = new Map(),
+  ) {
     setFlowNodes((current) =>
       current.map((n) => ({
         ...n,
-        data: { ...n.data, flag: flags.get(n.id) },
+        data: { ...n.data, flag: flags.get(n.id), step: steps.get(n.id) },
       })),
     );
   }
@@ -455,9 +466,47 @@ function App() {
     applyFlags(new Map(d.nodeIds.map((id) => [id, d.severity])));
   }
 
+  async function handleFindDeadlocks() {
+    if (!token || !selectedQuestlineId) return;
+    try {
+      const report = await fetchDeadlocks(token, selectedQuestlineId);
+      setDeadlockReport(report);
+      setActiveDeadlock(null);
+      applyFlags(new Map());
+    } catch (err) {
+      showNotice(err instanceof Error ? err.message : "Deadlock search failed");
+    }
+  }
+
+  function handleSelectDeadlock(index: number) {
+    if (!deadlockReport) return;
+    setActiveDeadlock(index);
+    const d = deadlockReport.deadlocks[index];
+
+    const flags = new Map<string, Diagnostic["severity"]>();
+    d.lostClueIds.forEach((id) => flags.set(id, "warning"));
+    flags.set(d.goalId, "error");
+
+    const steps = new Map<string, number>();
+    d.sequence.forEach((step, i) => steps.set(step.id, i + 1));
+
+    applyFlags(flags, steps);
+  }
+
+  function handleSelectSpof(index: number) {
+    if (!deadlockReport) return;
+    const s = deadlockReport.singlePointsOfFailure[index];
+    const flags = new Map<string, Diagnostic["severity"]>();
+    s.criticalNodeIds.forEach((id) => flags.set(id, "warning"));
+    flags.set(s.deductionId, "info");
+    applyFlags(flags);
+  }
+
   function handleClearFlags() {
     setDiagnostics(null);
     setActiveDiagnostic(null);
+    setDeadlockReport(null);
+    setActiveDeadlock(null);
     applyFlags(new Map());
   }
 
@@ -610,6 +659,9 @@ function App() {
         <button style={railButtonStyle} onClick={handleAnalyze}>
           Analyze story
         </button>
+        <button style={railButtonStyle} onClick={handleFindDeadlocks}>
+          Find deadlocks
+        </button>
         <button
           style={{
             ...railButtonStyle,
@@ -712,6 +764,89 @@ function App() {
               >
                 Clear highlights
               </button>
+            </div>
+          )}
+
+          {deadlockReport && (
+            <div style={{ fontSize: 12, color: "var(--parchment-dim)" }}>
+              <strong
+                style={{
+                  color:
+                    deadlockReport.deadlocks.length === 0
+                      ? "var(--verdigris)"
+                      : "var(--parchment)",
+                }}
+              >
+                {deadlockReport.deadlocks.length === 0
+                  ? "No deadlocks found"
+                  : `${deadlockReport.deadlocks.length} deadlock(s)`}
+              </strong>
+              <div>Explored {deadlockReport.statesExplored} states</div>
+              {deadlockReport.truncated && (
+                <div style={{ color: "#E0A93B" }}>
+                  Search limit reached: results may be incomplete.
+                </div>
+              )}
+              <div
+                style={{
+                  display: "flex",
+                  flexDirection: "column",
+                  gap: 4,
+                  marginTop: 6,
+                  maxHeight: 180,
+                  overflowY: "auto",
+                }}
+              >
+                {deadlockReport.deadlocks.map((d, i) => (
+                  <button
+                    key={`${d.goalId}-${i}`}
+                    onClick={() => handleSelectDeadlock(i)}
+                    style={{
+                      textAlign: "left",
+                      background:
+                        i === activeDeadlock
+                          ? "var(--ink-raised)"
+                          : "transparent",
+                      color: "var(--parchment)",
+                      border: "none",
+                      borderLeft: "3px solid #D9695F",
+                      padding: "4px 8px",
+                      fontSize: 12,
+                      cursor: "pointer",
+                    }}
+                  >
+                    {d.message}
+                  </button>
+                ))}
+              </div>
+              {deadlockReport.singlePointsOfFailure.length > 0 && (
+                <div style={{ marginTop: 8 }}>
+                  <strong style={{ color: "var(--parchment)" }}>
+                    Single points of failure
+                  </strong>
+                  {deadlockReport.singlePointsOfFailure.map((s, i) => (
+                    <button
+                      key={s.deductionId}
+                      onClick={() => handleSelectSpof(i)}
+                      style={{
+                        display: "block",
+                        textAlign: "left",
+                        background: "transparent",
+                        color: "var(--parchment)",
+                        border: "none",
+                        borderLeft: "3px solid #E0A93B",
+                        padding: "4px 8px",
+                        fontSize: 12,
+                        cursor: "pointer",
+                        marginTop: 4,
+                      }}
+                    >
+                      "{s.deductionLabel}" depends on:{" "}
+                      {s.criticalNodeLabels.join(", ")}
+                    </button>
+                  ))}
+                </div>
+              )}
             </div>
           )}
 

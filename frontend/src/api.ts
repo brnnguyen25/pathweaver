@@ -332,3 +332,34 @@ export async function fetchAnalysis(
   if (!response.ok) throw new Error("Failed to analyze questline");
   return response.json();
 }
+export interface DeadlockReport {
+  deadlocks: {
+    goalId: string;
+    goalLabel: string;
+    goalKind: "world_trigger" | "deduction";
+    sequence: { id: string; label: string }[];
+    culpritId: string;
+    lostClueIds: string[];
+    message: string;
+  }[];
+  singlePointsOfFailure: {
+    deductionId: string;
+    deductionLabel: string;
+    criticalNodeIds: string[];
+    criticalNodeLabels: string[];
+  }[];
+  statesExplored: number;
+  truncated: boolean;
+}
+
+export async function fetchDeadlocks(
+  token: string,
+  questlineId: string,
+): Promise<DeadlockReport> {
+  const response = await fetch(
+    `${API_BASE_URL}/questlines/${questlineId}/analyze/deadlocks`,
+    { headers: authHeaders(token) },
+  );
+  if (!response.ok) throw new Error("Failed to search for deadlocks");
+  return response.json();
+}

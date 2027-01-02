@@ -24,7 +24,7 @@ export interface AnalysisEdge {
 
 const REQUIREMENT_KINDS: NodeKind[] = ["world_trigger", "clue", "deduction"];
 
-function computeReachable(
+export function computeReachable(
   nodes: AnalysisNode[],
   edges: AnalysisEdge[],
 ): Set<string> {
